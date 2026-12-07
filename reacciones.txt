@@ -1,0 +1,27 @@
+# Palabras o frases de reacción (una por línea). Sin acentos da igual.
+# Cada vez que Whisper oiga una en un momento candidato, sube su puntaje.
+no mames
+no manches
+no puede ser
+que fue eso
+que pedo
+que onda
+que miedo
+a la verga
+que verga
+wey
+guey
+ayuda
+dios mio
+increible
+vamos
+ganamos
+perdimos
+lo logre
+jaja
+jeje
+puta
+chingado
+carajo
+cuidado
+corre
