@@ -68,6 +68,12 @@ def fmt_t(sec: float) -> str:
     return f"{h}:{m:02}:{s:02}" if h else f"{m}:{s:02}"
 
 
+def tpl_info() -> dict:
+    cfg = clipper.load_config()
+    return dict(banner=bool(clipper.tpl_asset("banner")), final=bool(clipper.tpl_asset("final")),
+                final_seconds=cfg.get("final_seconds"))
+
+
 def labels_info():
     g, b = clipper.label_counts()
     m = clipper.load_learned()
@@ -78,10 +84,13 @@ def labels_info():
 
 def cand_public(c, full=False):
     d = {k: c[k] for k in ("id", "start", "end", "pad_start", "pad_end", "score100", "layout", "burn",
-                           "style", "rating", "selected", "rendering", "rev", "preview", "error", "react", "fmt")}
+                           "style", "rating", "selected", "rendering", "rev", "preview", "error", "react", "fmt", "tpl")}
     d["label"] = f"{fmt_t(c['start'])} · {c['end'] - c['start']:.0f} s"
     if full:
-        d["words"] = [[round(s, 2), round(e, 2), w] for s, e, w in c["words"]]
+        d["words"] = [
+            [round(s, 2), round(e, 2), w, round(prob, 3)]
+            for s, e, w, prob in c["words"]
+        ]
         d["wave"] = c["wave"]
         d["feat"] = {k: round(c[k], 2) for k in ("pitch_dev", "pitch_var", "loud_dev", "speech", "wps")}
     return d
@@ -98,6 +107,7 @@ def render_preview(cid: str):
             src=c["src"], src_offset=c["src_offset"], start=c["start"], end=c["end"],
             words=list(c["words"]), layout=c["layout"], burn=c["burn"],
             style=dict(c["style"]), fmt=clipper.clean_fmt(c["fmt"]),
+            tpl=clipper.clean_tpl(c.get("tpl")),
         )
         name = f"prev_{cid}_{target_rev}.mp4"
 
@@ -106,7 +116,7 @@ def render_preview(cid: str):
     try:
         clipper.render_clip(snap["src"], snap["src_offset"], snap["start"], snap["end"], snap["words"],
                             snap["layout"], snap["burn"], snap["style"], wd / "previews" / name,
-                            preview=True, fmt=snap["fmt"])
+                            preview=True, fmt=snap["fmt"], tpl=snap["tpl"])
         with LOCK:
             c2 = get_cand(cid)
             if c2 is not None:
@@ -221,11 +231,24 @@ def run_job(o: dict):
         if g + b_ >= clipper.MIN_LABELS and min(g, b_) >= clipper.MIN_PER_CLASS:
             clipper.train_model(log)
         no_subs = o.get("subs") == "none"
-        model = None if no_subs else clipper.load_model(o.get("model", "small"), o.get("device", "auto"), log)
+        model = None if no_subs else clipper.load_model(
+    o.get("model", "large-v3-turbo"),
+    o.get("device", "auto"),
+    log
+)
         top = int(o.get("top", 8))
-        rows = clipper.build_candidates(audio, total, top * 2 if model else top, float(o.get("pre", 10)),
-                                        float(o.get("post", 8)), float(o.get("min_gap", 45)),
-                                        o.get("lang", "es"), model, log)
+        rows = clipper.build_candidates(
+    audio,
+    total,
+    top * 2 if model else top,
+    float(o.get("pre", 15)),
+    float(o.get("post", 25)),
+    float(o.get("min_gap", 45)),
+    o.get("lang", "es"),
+    model,
+    log,
+    vocabulary=o.get("vocab", "")
+)
         rows = sorted(rows, key=lambda r: r["score"], reverse=True)[:top]
         rows.sort(key=lambda r: r["start"])
         detail("info", f"✓ Listos los {len(rows)} mejores momentos: "
@@ -242,7 +265,7 @@ def run_job(o: dict):
             main_src = S["source"]
         for i, r in enumerate(rows, 1):
             c = dict(r, id=f"c{i}", layout=layout, burn=burn, style=dict(style), rating="", selected=True,
-                     rendering=False, rev=0, preview=None, error=None, fmt=clipper.default_fmt(),
+                     rendering=False, rev=0, preview=None, error=None, fmt=clipper.default_fmt(), tpl=clipper.load_tpl(),
                      score100=clipper.score100(r["score"], r.get("p")))
             if mode == "url":
                 log(f"Bajando tramo {i}/{len(rows)} del video...")
@@ -291,7 +314,7 @@ def export(ids, nvenc):
         c["file"] = f"{name}.mp4"
         clipper.render_clip(c["src"], c["src_offset"], c["start"], c["end"], c["words"], c["layout"],
                             c["burn"], c["style"], outdir / c["file"], nvenc=nvenc,
-                            srt_path=outdir / f"{name}.srt", fmt=c["fmt"])
+                            srt_path=outdir / f"{name}.srt", fmt=c["fmt"], tpl=c.get("tpl"))
         res.append(c["file"])
         detail("info", f"✓ {c['file']} exportado en {time.time() - t_e:.1f} s")
     file_map = {c["id"]: c["file"] for c in sel}
@@ -304,15 +327,18 @@ def export(ids, nvenc):
     return res
 
 
-def browse_file():
+def browse_file(kind: str = "video"):
     import tkinter as tk
     from tkinter import filedialog
     root = tk.Tk()
     root.withdraw()
     root.attributes("-topmost", True)
     try:
+        if kind == "image":
+            return filedialog.askopenfilename(title="Elige la imagen del banner (PNG con fondo transparente)",
+                                              filetypes=[("Imagen", "*.png *.webp"), ("Todos", "*.*")])
         return filedialog.askopenfilename(
-            title="Elige la grabación del directo",
+            title="Elige el video" if kind == "card" else "Elige la grabación del directo",
             filetypes=[("Video", "*.mkv *.mp4 *.mov *.flv *.ts *.m4a"), ("Todos", "*.*")])
     finally:
         root.destroy()
@@ -371,6 +397,19 @@ class Handler(BaseHTTPRequestHandler):
                                 status=S["status"],
                                 elapsed=round(end - S["t_start"], 1) if S.get("t_start") else 0,
                                 busy=S["status"] == "running" or any(c["rendering"] for c in S["cands"])))
+        elif path == "/api/tpl":
+            self._json(dict(tpl=clipper.load_tpl(), **tpl_info()))
+        elif path == "/api/tpl/banner":
+            f = clipper.tpl_asset("banner")
+            if not f:
+                return self.send_error(404)
+            data = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
         elif path == "/api/frame":
             cid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
             with LOCK:
@@ -469,9 +508,59 @@ class Handler(BaseHTTPRequestHandler):
                     if "style" in b:
                         c["style"].update(b["style"])
                     if "words" in b:
-                        c["words"] = [(float(w[0]), float(w[1]), str(w[2])) for w in b["words"]]
+                        old_words = c.get("words", [])
+                        new_words = [
+                            (
+                                float(w[0]),
+                                float(w[1]),
+                                str(w[2]),
+                                float(w[3]) if len(w) > 3 else 1.0
+                            )
+                            for w in b["words"]
+                        ]
+
+                        used_old = set()
+
+                        for new in new_words:
+                            new_text = new[2].strip()
+                            new_mid = (new[0] + new[1]) / 2
+
+                            if not new_text:
+                                continue
+
+                            best_index = None
+                            best_distance = float("inf")
+
+                            for i, old in enumerate(old_words):
+                                if i in used_old:
+                                    continue
+
+                                old_text = str(old[2]).strip()
+                                old_mid = (float(old[0]) + float(old[1])) / 2
+
+                                distance = abs(new_mid - old_mid)
+
+                                if distance < best_distance:
+                                    best_distance = distance
+                                    best_index = i
+
+                            if best_index is not None and best_distance <= 0.35:
+                                used_old.add(best_index)
+
+                                old_text = str(old_words[best_index][2]).strip()
+
+                                if (
+                                    old_text
+                                    and new_text
+                                    and old_text.casefold() != new_text.casefold()
+                                ):
+                                    clipper.save_correction(old_text, new_text)
+
+                        c["words"] = new_words
                     if "fmt" in b:
                         c["fmt"] = clipper.clean_fmt({**c["fmt"], **b["fmt"]})
+                    if "tpl" in b:
+                        c["tpl"] = clipper.clean_tpl({**c.get("tpl", {}), **b["tpl"]})
                     if b.get("save_default"):
                         cfg = clipper.load_config()
                         cfg["fmt"] = {k: c["fmt"][k] for k in clipper.DEFAULT_FMT}
@@ -483,6 +572,7 @@ class Handler(BaseHTTPRequestHandler):
                             if o2 is not c:
                                 o2["layout"], o2["burn"] = c["layout"], c["burn"]
                                 o2["style"], o2["fmt"] = dict(c["style"]), dict(c["fmt"])
+                                o2["tpl"] = dict(c.get("tpl") or {})
                                 targets.append(o2)
                         detail("info", f"Formato aplicado a los {len(targets)} clips.")
                 if b.get("render", True):
@@ -530,8 +620,29 @@ class Handler(BaseHTTPRequestHandler):
                     outdir = S["outdir"]
                 files = export(ids, bool(b.get("nvenc")))
                 return self._json({"ok": True, "files": files, "outdir": outdir})
+            if path == "/api/tpl":
+                with LOCK:
+                    tpl = clipper.save_tpl(b.get("tpl") or {})
+                    if b.get("apply_all"):
+                        for c in S["cands"]:
+                            c["tpl"] = dict(tpl)
+                            queue_render(c)
+                detail("info", "Plantilla guardada" + (" y aplicada a todos los clips." if b.get("apply_all") else "."))
+                return self._json({"ok": True, "tpl": tpl})
+            if path == "/api/tpl/asset":
+                kind = "banner" if b.get("kind") == "banner" else "final"
+                info = clipper.install_asset(kind, b.get("path") or "")
+                if kind == "final":
+                    cfg = clipper.load_config()
+                    cfg["final_seconds"] = info.get("seconds")
+                    clipper.save_config(cfg)
+                with LOCK:
+                    for c in S["cands"]:
+                        queue_render(c)
+                detail("info", f"{'Banner' if kind == 'banner' else 'Tarjeta final'} guardado en la plantilla.")
+                return self._json(dict(info, **tpl_info()))
             if path == "/api/browse":
-                return self._json({"path": browse_file() or ""})
+                return self._json({"path": browse_file(b.get("kind") or "video") or ""})
             if path == "/api/openfolder":
                 with LOCK:
                     od = S.get("outdir")

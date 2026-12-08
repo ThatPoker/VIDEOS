@@ -19,8 +19,8 @@ button:active:not(:disabled){transform:translateY(0)}
 button.primary{background:#fff;color:#111;font-weight:700}
 button.accent{background:var(--acc);color:#fff;font-weight:600;box-shadow:0 4px 18px rgba(124,92,255,.32)}
 button:disabled{opacity:.42;cursor:default}
-input,select{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;outline:none}
-input:focus,select:focus{border-color:var(--acc)}
+input,select,textarea{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--acc)}
 .hidden{display:none!important}
 header{display:flex;align-items:center;gap:10px;padding:14px 24px;border-bottom:1px solid rgba(255,255,255,.04)}
 header .logo{font-weight:800;font-size:17px;letter-spacing:.2px}
@@ -39,7 +39,7 @@ header .logo i{color:var(--acc2);font-style:normal}
 .opts summary:hover{color:var(--txt)}
 .optbox{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}
 .optbox label{display:block;color:var(--mut);font-size:12px;margin-bottom:5px}
-.optbox input,.optbox select{width:100%}
+.optbox input,.optbox select,.optbox textarea{width:100%}
 .seg{display:flex;gap:6px}
 .seg button{flex:1;padding:8px 6px;font-size:13px;background:var(--panel2);border:1px solid transparent}
 .seg button.on{border-color:var(--acc);background:#2a2550;color:#fff}
@@ -84,6 +84,11 @@ header .logo i{color:var(--acc2);font-style:normal}
 .autonext{font-size:12px;color:var(--mut);display:flex;align-items:center;gap:5px;cursor:pointer;user-select:none;padding:0 4px}
 .tpanel{overflow:auto;padding:16px;border-right:1px solid var(--line);font-size:14.5px;line-height:2;background:#101218}
 .tpanel .hint{font-size:11.5px;color:var(--mut);line-height:1.45;margin-bottom:12px}
+.tpanel .w.uncertain {
+    color: #ff9f43;
+    text-decoration: underline wavy;
+    text-decoration-color: #ff9f43;
+}
 .w{padding:2px 4px;border-radius:5px;cursor:pointer;color:#d6dae6;display:inline-block}
 .w:hover{background:#ffffff14}
 .w.out{opacity:.32}
@@ -108,6 +113,15 @@ header .logo i{color:var(--acc2);font-style:normal}
 input[type=range]{width:100%;accent-color:var(--acc);padding:0}
 
 header .ghost{margin-left:auto;background:transparent;border:1px solid var(--line);color:var(--mut);font-size:13px}
+header #tpl_btn{margin-left:auto}
+header #dtl_btn{margin-left:8px}
+#tplmod .tpm{width:min(760px,94vw);max-height:90vh;overflow:auto}
+.tpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:8px}
+.tpgrid>div{background:var(--panel2);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.tpgrid label{font-size:12.5px;color:var(--mut);display:flex;flex-direction:column;gap:4px}
+.tpgrid label.chkl{flex-direction:row;align-items:center;gap:8px;color:var(--txt);font-size:13.5px}
+.tpgrid img{max-width:100%;max-height:70px;object-fit:contain;background:repeating-conic-gradient(#2a2e3a 0 25%,#1d2029 0 50%) 0 0/14px 14px;border-radius:8px}
+.tpgrid .st{font-size:12px;color:var(--mut)}
 header .ghost.on{border-color:var(--acc);color:var(--txt);background:#2a2550}
 #dtl{position:fixed;left:0;right:0;bottom:0;height:42vh;background:#090a0e;border-top:1px solid var(--acc);z-index:60;display:flex;flex-direction:column}
 #dtl .bar3{display:flex;align-items:center;gap:14px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12.5px;flex-wrap:wrap}
@@ -128,10 +142,10 @@ body.dtl-open .toast{bottom:calc(42vh + 20px)}
 .fmr{display:flex;flex-direction:column;gap:2px;margin:7px 0;font-size:12px;color:var(--mut)}
 .fmr.chkrow{flex-direction:row;align-items:center;justify-content:space-between}
 #fm_wrap button{width:100%;margin-top:6px;font-size:12.5px;padding:7px 10px}
-#boxmod{position:fixed;inset:0;background:#000d;z-index:70;display:flex;align-items:center;justify-content:center}
-#boxmod .bm{background:var(--panel);padding:18px;border-radius:16px;max-width:92vw;border:1px solid var(--line)}
-#boxmod h3{margin:0 0 6px}
-#boxmod .hint{color:var(--mut);font-size:12.5px;margin:0 0 10px}
+#boxmod,#tplmod{position:fixed;inset:0;background:#000d;z-index:70;display:flex;align-items:center;justify-content:center}
+#boxmod .bm,#tplmod .bm{background:var(--panel);padding:18px;border-radius:16px;max-width:92vw;border:1px solid var(--line)}
+#boxmod h3,#tplmod h3{margin:0 0 6px}
+#boxmod .hint,#tplmod .hint{color:var(--mut);font-size:12.5px;margin:0 0 10px}
 .bmwrap{position:relative;display:inline-block;line-height:0}
 .bmwrap img{max-width:80vw;max-height:58vh;display:block;border-radius:8px}
 .bmwrap canvas{position:absolute;left:0;top:0;width:100%;height:100%;cursor:crosshair}
@@ -141,7 +155,7 @@ body.dtl-open .toast{bottom:calc(42vh + 20px)}
 </style>
 </head>
 <body>
-<header><div class="logo">▶ Clips<i>de directo</i></div><button id="dtl_btn" class="ghost">🛠 Detalles avanzados</button></header>
+<header><div class="logo">▶ Clips<i>de directo</i></div><button id="tpl_btn" class="ghost">🎨 Plantilla</button><button id="dtl_btn" class="ghost">🛠 Detalles avanzados</button></header>
 
 <div class="wrap" id="home">
   <div class="hero">
@@ -158,14 +172,28 @@ body.dtl-open .toast{bottom:calc(42vh + 20px)}
       <div class="optbox">
         <div><label>Cantidad de clips</label><input id="o_top" type="number" min="1" max="40" value="8"></div>
         <div><label>Segundos antes / después del momento</label>
-          <div class="row2"><input id="o_pre" type="number" min="2" max="60" value="10"><input id="o_post" type="number" min="2" max="60" value="8"></div></div>
+          <div class="row2"><input id="o_pre" type="number" min="2" max="60" value="15"><input id="o_post" type="number" min="2" max="60" value="25"></div></div>
         <div><label>Formato vertical</label>
           <div class="seg" id="o_layout"><button data-v="avatar" class="on">Avatar + juego</button><button data-v="blur">Borroso</button><button data-v="center">Centro</button></div></div>
         <div><label>Subtítulos</label>
           <div class="seg" id="o_subs"><button data-v="burn" class="on">Quemados</button><button data-v="srt">Solo .srt</button><button data-v="none">Ninguno</button></div></div>
         <div><label>Estilo de subtítulos</label><select id="o_caption"></select></div>
         <div><label>Calidad de Whisper</label>
-          <select id="o_model"><option>tiny</option><option>base</option><option selected>small</option><option>medium</option><option>large-v3</option></select></div>
+          <select id="o_model">
+  <option>tiny</option>
+  <option>base</option>
+  <option>small</option>
+  <option>medium</option>
+  <option>large-v3</option>
+  <option value="large-v3-turbo" selected>large-v3-turbo (recomendado)</option>
+</select>
+<div>
+  <label>Vocabulario personalizado</label>
+  <textarea id="o_vocab" rows="4"
+    placeholder="Ejemplo: Kenshi, Beep, Hivers, Shek, Cat-Lon..."></textarea>
+  <small>Escribe nombres y términos separados por comas o líneas.</small>
+</div>
+</div>
         <div><label>Whisper usa</label><select id="o_device"><option value="auto">Automático</option><option value="cuda">GPU</option><option value="cpu">CPU</option></select></div>
         <div><label>Carpeta de salida</label><input id="o_out" placeholder="Videos\clips"></div>
         <div><label>Exportar con la GPU (NVENC)</label><select id="o_nvenc"><option value="1">Sí</option><option value="0">No</option></select></div>
@@ -223,6 +251,13 @@ body.dtl-open .toast{bottom:calc(42vh + 20px)}
     <h4>Altura del texto</h4>
     <input type="range" id="e_bottom" min="120" max="1100" step="10" value="440">
     <button id="e_bauto" style="margin-top:6px;width:100%">Posición automática</button>
+    <h4>Plantilla de este clip</h4>
+    <div id="tp_wrap">
+      <div class="fmr chkrow"><span>Subtítulos bajo el avatar</span><input type="checkbox" id="t_under"></div>
+      <div class="fmr chkrow"><span>Palabras de reacción en color</span><input type="checkbox" id="t_color"></div>
+      <div class="fmr chkrow"><span>Banner de redes</span><input type="checkbox" id="t_banner"></div>
+      <div class="fmr chkrow"><span>Tarjeta final al exportar</span><input type="checkbox" id="t_card"></div>
+    </div>
     <h4>Formato avanzado</h4>
     <div id="fm_wrap">
       <div class="fmr chkrow" data-for="avatar"><span>Mostrar cámara</span><input type="checkbox" id="f_cam_show"></div>
@@ -245,6 +280,33 @@ body.dtl-open .toast{bottom:calc(42vh + 20px)}
   </div>
 </div>
 
+<div id="tplmod" class="hidden"><div class="bm tpm">
+  <h3>Plantilla de edición</h3>
+  <p class="hint">Se aplica a los clips nuevos. En el editor puedes cambiarla clip por clip.</p>
+  <div class="tpgrid">
+    <div>
+      <b>Subtítulos</b>
+      <label>Posición<select id="g_subs"><option value="avatar">Bajo el avatar</option><option value="bottom">Abajo</option></select></label>
+      <label class="chkl"><input type="checkbox" id="g_color"> Resaltar palabras de reacción en color</label>
+      <span class="st">Verde para las de reacciones.txt; rojo si la línea empieza con !</span>
+    </div>
+    <div>
+      <label class="chkl"><input type="checkbox" id="g_banner"> <b>Banner de redes</b></label>
+      <img id="g_banner_img" alt="" class="hidden">
+      <span class="st" id="g_banner_txt"></span>
+      <button id="g_banner_pick">Elegir imagen…</button>
+      <label>Ancho <input type="range" id="g_bw" min="30" max="100" step="1"></label>
+      <label>Distancia al borde de abajo <input type="range" id="g_bb" min="0" max="700" step="10"></label>
+    </div>
+    <div>
+      <label class="chkl"><input type="checkbox" id="g_card"> <b>Tarjeta final</b></label>
+      <span class="st" id="g_card_txt"></span>
+      <button id="g_card_pick">Elegir video…</button>
+      <span class="st">Se pega al final de cada clip exportado (no sale en la vista previa).</span>
+    </div>
+  </div>
+  <div class="bmbtn"><span id="g_msg"></span><button id="g_close">Cerrar</button><button id="g_save">Guardar</button><button id="g_all" class="accent">Guardar y aplicar a todos los clips</button></div>
+</div></div>
 <div id="boxmod" class="hidden"><div class="bm">
   <h3>Elige la zona de tu cámara o avatar</h3>
   <p class="hint">Arrastra sobre la imagen para dibujar un rectángulo alrededor de tu cámara/avatar.</p>
@@ -293,16 +355,26 @@ function segSet(id, val, onchange) {
 }
 function saveOpts() { try { localStorage.setItem("clipper_opts", JSON.stringify(opts)); } catch (e) {} }
 function initOpts() {
-  ["top","pre","post","model","device","out","nvenc"].forEach(k => { if (opts[k] !== undefined) $("#o_" + k).value = opts[k]; });
+  ["top","pre","post","model","device","out","nvenc","vocab"].forEach(k => { if (opts[k] !== undefined) $("#o_" + k).value = opts[k]; });
   segSet("#o_layout", opts.layout, v => { opts.layout = v; saveOpts(); });
   segSet("#o_subs", opts.subs, v => { opts.subs = v; saveOpts(); });
 }
 function readOpts() {
-  ["top","pre","post","model","device","out","nvenc","caption"].forEach(k => { const e = $("#o_" + k); if (e) opts[k] = e.value; });
+  ["top","pre","post","model","device","out","nvenc","caption","vocab"].forEach(k => { const e = $("#o_" + k); if (e) opts[k] = e.value; });
   saveOpts();
-  return {source: $("#src").value, top: +opts.top || 8, pre: +opts.pre || 10, post: +opts.post || 8, layout: opts.layout,
-          subs: opts.subs, caption: opts.caption || "pop", model: opts.model || "small", device: opts.device || "auto",
-          outdir: opts.out || ""};
+  return {
+  source: $("#src").value,
+  top: +opts.top || 8,
+  pre: +opts.pre || 15,
+  post: +opts.post || 25,
+  layout: opts.layout,
+  subs: opts.subs,
+  caption: opts.caption || "clasico",
+  model: opts.model || "large-v3-turbo",
+  device: opts.device || "auto",
+  vocab: opts.vocab || "",
+  outdir: opts.out || ""
+};
 }
 
 $("#browse").onclick = async () => { try { const r = await api("/api/browse", {}); if (r.path) $("#src").value = r.path; } catch (e) { showErr(e.message); } };
@@ -483,9 +555,9 @@ function paintEditor(light) {
   segSet("#e_layout", E.layout, v => patch({layout: v}));
   segSet("#e_burn", E.burn ? "1" : "0", v => patch({burn: v === "1"}));
   segSet("#e_size", E.style.size || "M", v => patch({style: {size: v}}));
-  $("#e_presets").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === (E.style.preset || "pop")));
+  $("#e_presets").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === (E.style.preset || "clasico")));
   if (E.style.bottom != null) $("#e_bottom").value = E.style.bottom;
-  paintFmt();
+  paintFmt(); paintTpl();
   if (!light) { paintWords(); drawTL(); }
   paintRate();
   $("#e_l0").textContent = fmt(E.pad_start); $("#e_l1").textContent = fmt(E.pad_end);
@@ -499,6 +571,9 @@ function paintWords() {
   E.words.forEach((w, i) => {
     const s = document.createElement("span"); s.className = "w"; s.textContent = w[2]; s.dataset.i = i;
     if (w[0] < E.start - 0.01 || w[1] > E.end + 0.05) s.classList.add("out");
+    if (w.length > 3 && Number(w[3]) < 0.55) {
+      s.classList.add("uncertain");
+    }
     if (rs.has(norm(w[2]))) s.classList.add("re");
     s.onclick = ev => {
       if (s.querySelector("input")) return;
@@ -513,7 +588,11 @@ function paintWords() {
       s.textContent = ""; s.appendChild(inp); inp.focus(); inp.select();
       const commit = () => {
         const val = inp.value.trim();
-        if (val) { w[2] = val; patch({words: E.words}); }
+        if (val) {
+            w[2] = val;
+            w[3] = 1.0;
+            patch({words: E.words});
+        }
         else paintWords();
       };
       inp.onkeydown = ke => {
@@ -530,14 +609,15 @@ function paintWords() {
 async function patch(p, extra) {
   if (!E) return;
   if (p.fmt) Object.assign(E.fmt, p.fmt);
+  if (p.tpl) E.tpl = Object.assign(E.tpl || {}, p.tpl);
   if (p.layout) E.layout = p.layout;
   if (p.burn !== undefined) E.burn = p.burn;
   if (p.style) Object.assign(E.style, p.style);
   if (p.start !== undefined) E.start = p.start;
   if (p.end !== undefined) E.end = p.end;
-  paintEditor(!!(p.fmt || (p.style && "bottom" in p.style)));
+  paintEditor(!!(p.fmt || p.tpl || (p.style && "bottom" in p.style)));
 
-  const body = {id: E.id, layout: E.layout, burn: E.burn, style: E.style, start: E.start, end: E.end, fmt: E.fmt};
+  const body = {id: E.id, layout: E.layout, burn: E.burn, style: E.style, start: E.start, end: E.end, fmt: E.fmt, tpl: E.tpl};
   if (p.words) body.words = E.words;
   if (extra) Object.assign(body, extra);
   pendingPayload = body;
@@ -611,6 +691,49 @@ function drawTL() {
     if (drag === "start") E.start = Math.min(t, E.end - 2); else E.end = Math.max(t, E.start + 2); paintEditorLight(); });
   window.addEventListener("mouseup", () => { if (drag) { drag = null; patch({start: E.start, end: E.end}); } });
   function paintEditorLight() { drawTL(); $("#e_lmid").textContent = "Clip: " + fmt(E.start) + " → " + fmt(E.end) + " (" + Math.round(E.end - E.start) + " s)"; }
+})();
+
+/* ---------- plantilla (por clip y global) ---------- */
+function paintTpl() {
+  if (!E || !E.tpl) return;
+  const set = (id, v) => { const el = $(id); if (el && document.activeElement !== el) el.checked = !!v; };
+  set("#t_under", E.tpl.subs_pos === "avatar"); set("#t_color", E.tpl.color_words);
+  set("#t_banner", E.tpl.banner); set("#t_card", E.tpl.end_card);
+}
+$("#t_under").onchange = ev => patch({tpl: {subs_pos: ev.target.checked ? "avatar" : "bottom"}});
+$("#t_color").onchange = ev => patch({tpl: {color_words: ev.target.checked}});
+$("#t_banner").onchange = ev => patch({tpl: {banner: ev.target.checked}});
+$("#t_card").onchange = ev => patch({tpl: {end_card: ev.target.checked}});
+(function () {
+  const msg = t => { $("#g_msg").textContent = t || ""; };
+  async function load() {
+    const r = await api("/api/tpl"); const t = r.tpl;
+    $("#g_subs").value = t.subs_pos; $("#g_color").checked = t.color_words;
+    $("#g_banner").checked = t.banner; $("#g_bw").value = Math.round(t.banner_w * 100); $("#g_bb").value = t.banner_bottom;
+    $("#g_card").checked = t.end_card;
+    const img = $("#g_banner_img");
+    if (r.banner) { img.src = "/api/tpl/banner?t=" + Date.now(); img.classList.remove("hidden"); } else img.classList.add("hidden");
+    $("#g_banner_txt").textContent = r.banner ? "Banner cargado." : "Aún no has elegido un banner (PNG con fondo transparente).";
+    $("#g_card_txt").textContent = r.final ? "Tarjeta cargada" + (r.final_seconds ? " (" + r.final_seconds.toFixed(1) + " s)." : ".") : "Aún no has elegido una tarjeta final.";
+  }
+  const read = () => ({subs_pos: $("#g_subs").value, color_words: $("#g_color").checked, banner: $("#g_banner").checked,
+                       banner_w: +$("#g_bw").value / 100, banner_bottom: +$("#g_bb").value, end_card: $("#g_card").checked});
+  $("#tpl_btn").onclick = async () => { $("#tplmod").classList.remove("hidden"); msg(""); try { await load(); } catch (e) { msg("Error: " + e.message); } };
+  $("#g_close").onclick = () => $("#tplmod").classList.add("hidden");
+  async function pick(kind, assetKind) {
+    try {
+      const r = await api("/api/browse", {kind}); if (!r.path) return;
+      msg("Guardando…"); await api("/api/tpl/asset", {kind: assetKind, path: r.path}); await load(); msg("Listo.");
+    } catch (e) { msg("Error: " + e.message); }
+  }
+  $("#g_banner_pick").onclick = () => pick("image", "banner");
+  $("#g_card_pick").onclick = () => pick("card", "final");
+  async function save(all) {
+    try { await api("/api/tpl", {tpl: read(), apply_all: all}); msg(all ? "Guardado y aplicado a todos los clips." : "Guardado para los clips nuevos."); }
+    catch (e) { msg("Error: " + e.message); }
+  }
+  $("#g_save").onclick = () => save(false);
+  $("#g_all").onclick = () => save(true);
 })();
 
 const FM = ["cam_w", "cam_y", "game_s", "game_y", "game_zoom", "game_pan", "bg_dim"];

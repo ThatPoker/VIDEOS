@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -498,7 +499,14 @@ def _ensure_model_downloaded(name: str, log=print) -> None:
         return
     except Exception:  # noqa: BLE001
         pass
-    mb_total = {"tiny": 75, "base": 145, "small": 485, "medium": 1500, "large-v3": 3100}.get(name, 500)
+    mb_total = {
+    "tiny": 75,
+    "base": 145,
+    "small": 485,
+    "medium": 1500,
+    "large-v3": 3100,
+    "large-v3-turbo": 1600
+}.get(name, 500)
     log(f"Descargando el modelo de Whisper '{name}' (unos {mb_total} MB, solo la primera vez)…")
     res = {}
 
@@ -547,32 +555,84 @@ def load_model(name: str, device: str, log=print):
     dbg(f"Whisper: modelo {name}, CPU, int8, {threads} hilos")
     return WhisperModel(name, device="cpu", compute_type="int8", cpu_threads=threads)
 
+def load_corrections():
+    if not CORRECTIONS_FILE.exists():
+        return []
 
-def transcribe(model, chunk: np.ndarray, lang: str):
+    try:
+        with open(CORRECTIONS_FILE, "r", encoding="utf-8") as f:
+            corrections = json.load(f)
+
+        return [
+            item["corrected"]
+            for item in corrections.values()
+            if item.get("count", 0) >= 2
+        ]
+
+    except Exception as e:
+        print(f"No se pudieron cargar las correcciones: {e}")
+        return []
+    
+def transcribe(model, chunk: np.ndarray, lang: str, vocabulary: str = ""):
     t0 = time.time()
+
+    vocabulary = str(vocabulary or "").strip()[:800]
+    learned_words = load_corrections()
+    learned_context = ", ".join(learned_words)
+
+    if learned_context:
+        vocabulary = ", ".join(
+            part for part in [vocabulary, learned_context] if part
+        )
+    initial_prompt = None
+
+    if vocabulary:
+        initial_prompt = (
+            "Vocabulario y nombres propios que pueden aparecer: "
+            + vocabulary
+        )
+
     segments, _ = model.transcribe(
-        chunk, language=lang, word_timestamps=True, vad_filter=True
+        chunk,
+        language=lang,
+        word_timestamps=True,
+        vad_filter=True,
+        initial_prompt=initial_prompt
     )
+
     words = []
     for s in segments:
         for w in (s.words or []):
-            words.append((w.start, w.end, w.word.strip()))
-    dbg(f"  whisper: {len(words)} palabras en {len(chunk) / SR:.0f} s de audio, tardó {time.time() - t0:.1f} s")
+            words.append((
+                w.start,
+                w.end,
+                w.word.strip(),
+                float(w.probability)
+            ))
+
+    dbg(
+        f"  whisper: {len(words)} palabras en "
+        f"{len(chunk) / SR:.0f} s de audio, "
+        f"tardó {time.time() - t0:.1f} s"
+    )
+
     return words
 
 
 SUB_FONT = "Arial Black"
 SUB_WORDS = 2
-WHITE, PINK, GREEN = "&H00FFFFFF", "&H00B469FF", "&H0000FF00"
+WHITE, PINK, GREEN, RED = "&H00FFFFFF", "&H00B469FF", "&H0000FF00", "&H003C3CFF"
 SIZES = {"S": 90, "M": 120, "L": 150}
 PRESETS = {
+    "clasico": "Clásico: 3 palabras blancas con borde; las de reacción en color",
     "pop": "Pop: 2 palabras, alterna blanco y rosa",
     "karaoke": "Karaoke: resalta la palabra que dices",
     "caja": "Caja: texto sobre fondo gris claro",
     "rosa": "Rosa: mayúsculas rosas",
 }
-DEFAULT_STYLE = {"preset": "pop", "size": "M", "bottom": None}
+DEFAULT_STYLE = {"preset": "clasico", "size": "M", "bottom": None}
 SUB_BOTTOM = {"avatar": 440, "blur": 560, "center": 440}
+N_PER = {"clasico": 3, "pop": 2, "karaoke": 3, "caja": 4, "rosa": 3}
 
 
 def ass_time(t: float) -> str:
@@ -587,19 +647,61 @@ def _clean(t: str) -> str:
     return t.replace("{", "").replace("}", "").replace("\\", "")
 
 
-def write_ass(words, path: Path, layout: str = "avatar", style: dict | None = None) -> None:
+def load_reaction_marks() -> list:
+    """[(palabras, color)] de reacciones.txt: las líneas que empiezan con ! van en rojo, las demás en verde."""
+    path = _data_file("reacciones.txt")
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_REACTIONS
+    except OSError:
+        text = DEFAULT_REACTIONS
+    out = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        toks = norm_text(s.lstrip("!")).split()
+        if toks:
+            out.append((toks, RED if s.startswith("!") else GREEN))
+    out.sort(key=lambda x: -len(x[0]))          # primero las frases largas
+    return out
+
+
+def reaction_marks(texts, marks_list) -> list:
+    """Por cada palabra: el color si forma parte de una frase de reacción, o None."""
+    nw = [norm_text(t).replace(" ", "") for t in texts]
+    res = [None] * len(nw)
+    for i in range(len(nw)):
+        for toks, color in marks_list:
+            n = len(toks)
+            if nw[i: i + n] == toks and all(r is None for r in res[i: i + n]):
+                for j in range(i, i + n):
+                    res[j] = color
+                break
+    return res
+
+
+def write_ass(words, path: Path, layout: str = "avatar", style: dict | None = None,
+              marks: list | None = None, sub_top: int | None = None) -> None:
+    """Subtítulos con estilo (tiempos relativos al inicio del clip).
+    marks: color por palabra (o None). sub_top: si se da, el texto va pegado arriba (bajo el avatar)."""
     st = dict(DEFAULT_STYLE)
     st.update({k: v for k, v in (style or {}).items() if v is not None})
-    preset = st["preset"] if st["preset"] in PRESETS else "pop"
+    preset = st["preset"] if st["preset"] in PRESETS else "clasico"
     size = SIZES.get(st["size"], 120)
-    bottom = int(st["bottom"]) if st.get("bottom") is not None else SUB_BOTTOM.get(layout, 440)
+    if preset == "clasico":
+        size = int(size * 0.8)
+    if sub_top is not None and st.get("bottom") is None:
+        align, mv = 8, int(sub_top)             # arriba-centro: el texto crece hacia abajo desde el avatar
+    else:
+        align = 2
+        mv = int(st["bottom"]) if st.get("bottom") is not None else SUB_BOTTOM.get(layout, 440)
     if preset == "caja":
         size = int(size * 0.62)
         style_line = (f"Style: Default,{SUB_FONT},{size},&H00000000,&H00000000,&H00E6E6E6,&H00000000,"
-                      f"-1,0,0,0,100,100,0,0,3,16,0,2,60,60,{bottom},1")
+                      f"-1,0,0,0,100,100,0,0,3,16,0,{align},60,60,{mv},1")
     else:
         style_line = (f"Style: Default,{SUB_FONT},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,"
-                      f"-1,0,0,0,100,100,0,0,1,9,0,2,60,60,{bottom},1")
+                      f"-1,0,0,0,100,100,0,0,1,9,0,{align},60,60,{mv},1")
     header = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n"
         "WrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
@@ -611,36 +713,46 @@ def write_ass(words, path: Path, layout: str = "avatar", style: dict | None = No
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     pop = r"\fscx80\fscy80\t(0,90,\fscx100\fscy100)"
-    n_per = {"pop": 2, "karaoke": 3, "caja": 4, "rosa": 3}[preset]
+    n_per = N_PER[preset]
     groups = [words[i: i + n_per] for i in range(0, len(words), n_per)]
     lines = []
+    width_em = 0.58 if preset == "caja" else 0.68          # ancho aproximado de una letra, en tamaños de fuente
 
     def dlg(a, b, text):
         lines.append(f"Dialogue: 0,{ass_time(a)},{ass_time(b)},Default,,0,0,0,,{text}")
 
+    def fit(texts):
+        """Si la línea no cabe a lo ancho, achica la letra solo para ella."""
+        chars = len(" ".join(texts))
+        fs = min(size, int(980 / (width_em * max(chars, 1))))
+        return r"\fs" + str(fs) if fs < size else ""
+
+    off = 0
     for gi, grp in enumerate(groups):
         g_start = grp[0][0]
         g_next = groups[gi + 1][0][0] if gi + 1 < len(groups) else grp[-1][1] + 0.4
         g_end = max(min(g_next, grp[-1][1] + 0.5), g_start + 0.25)
         up = preset != "caja"
         texts = [(_clean(w[2]).upper() if up else _clean(w[2]).lower()) for w in grp]
+        fsz = fit(texts)
         if preset == "karaoke":
             for wi, w in enumerate(grp):
                 a = w[0]
                 b = grp[wi + 1][0] if wi + 1 < len(grp) else g_end
                 b = max(b, a + 0.12)
-                parts = []
-                for wj, t in enumerate(texts):
-                    col = GREEN if wj == wi else WHITE
-                    parts.append(r"{\c" + col + "}" + t)
-                lead = r"{" + pop + "}" if wi == 0 else ""
+                parts = [r"{\c" + (GREEN if wj == wi else WHITE) + "}" + t for wj, t in enumerate(texts)]
+                lead = r"{" + pop + fsz + "}" if wi == 0 else r"{" + fsz + "}"
                 dlg(a, b, lead + " ".join(parts))
+        elif preset == "caja":
+            dlg(g_start, g_end, (r"{" + fsz + "}" if fsz else "") + " ".join(texts))
         else:
-            col = (PINK if gi % 2 else WHITE) if preset == "pop" else (PINK if preset == "rosa" else WHITE)
-            if preset == "caja":
-                dlg(g_start, g_end, " ".join(texts))
-            else:
-                dlg(g_start, g_end, r"{\c" + col + pop + "}" + " ".join(texts))
+            base = (PINK if gi % 2 else WHITE) if preset == "pop" else (PINK if preset == "rosa" else WHITE)
+            parts = []
+            for j, t in enumerate(texts):
+                col = marks[off + j] if marks and off + j < len(marks) and marks[off + j] else base
+                parts.append(r"{\c" + col + "}" + t)
+            dlg(g_start, g_end, r"{" + pop + fsz + "}" + " ".join(parts))
+        off += len(grp)
     path.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -687,19 +799,105 @@ def clean_fmt(f: dict | None) -> dict:
     return out
 
 
-def build_filter(layout: str, ass_name: str | None, k: float = 1.0, fmt: dict | None = None) -> str:
+# ---------------------------------------------------------- plantilla (banner, tarjeta final, colores)
+DEFAULT_TPL = dict(subs_pos="avatar", color_words=True, banner=True, banner_w=0.80, banner_bottom=80, end_card=True)
+TPL_LIMITS = dict(banner_w=(0.3, 1.0), banner_bottom=(0, 700))
+
+
+def clean_tpl(t: dict | None = None) -> dict:
+    out = dict(DEFAULT_TPL)
+    for k, v in (t or {}).items():
+        if k in ("color_words", "banner", "end_card"):
+            out[k] = bool(v)
+        elif k == "subs_pos":
+            out[k] = v if v in ("avatar", "bottom") else "avatar"
+        elif k in TPL_LIMITS:
+            lo, hi = TPL_LIMITS[k]
+            out[k] = max(lo, min(hi, float(v)))
+    return out
+
+
+def load_tpl() -> dict:
+    return clean_tpl(load_config().get("tpl"))
+
+
+def save_tpl(t: dict) -> dict:
+    cfg = load_config()
+    cfg["tpl"] = clean_tpl(t)
+    save_config(cfg)
+    return cfg["tpl"]
+
+
+def tpl_dir() -> Path:
+    d = DATA_DIR / "plantilla"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def tpl_asset(kind: str):
+    f = tpl_dir() / ("banner.png" if kind == "banner" else "final.mp4")
+    return f if f.exists() else None
+
+
+def _ffmpeg_text(args) -> str:
+    flags = 0x08000000 if os.name == "nt" else 0
+    r = subprocess.run([_tool("ffmpeg"), *args], capture_output=True, creationflags=flags)
+    return (r.stderr or b"").decode("utf-8", "ignore")
+
+
+def install_asset(kind: str, src) -> dict:
+    """Guarda el banner (recortando los márgenes transparentes) o la tarjeta final en la carpeta de la plantilla."""
+    src = Path(str(src).strip().strip('"'))
+    if not src.exists():
+        raise FileNotFoundError(f"No encuentro el archivo: {src}")
+    d = tpl_dir()
+    if kind == "banner":
+        out = d / "banner.png"
+        txt = _ffmpeg_text(["-hide_banner", "-i", str(src), "-vf", "alphaextract,cropdetect=limit=0.02:round=2:skip=0:reset=0",
+                            "-frames:v", "2", "-f", "null", "-"])
+        m = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", txt)
+        args = ["-y", "-loglevel", "error", "-i", str(src)]
+        if m:
+            args += ["-vf", "crop=%s:%s:%s:%s" % m[-1]]
+        _run([_tool("ffmpeg"), *args, "-frames:v", "1", str(out)])
+        dbg(f"banner instalado: {out} (recorte {m[-1] if m else 'ninguno: no tiene transparencia'})")
+        return {"ok": True, "crop": list(m[-1]) if m else None}
+    out = d / "final.mp4"
+    shutil.copyfile(src, out)
+    mt = re.search(r"Duration: (\d+):(\d+):([\d.]+)", _ffmpeg_text(["-hide_banner", "-i", str(out)]))
+    secs = int(mt.group(1)) * 3600 + int(mt.group(2)) * 60 + float(mt.group(3)) if mt else None
+    dbg(f"tarjeta final instalada: {out} ({secs} s)")
+    return {"ok": True, "seconds": secs}
+
+
+def sub_top_for(layout: str, fmt: dict | None, tpl: dict) -> int | None:
+    """Altura (px sobre 1920) donde empieza el texto si va pegado bajo el avatar; None = abajo."""
+    if layout != "avatar" or tpl.get("subs_pos") != "avatar":
+        return None
     fm = clean_fmt(fmt)
-    ev = lambda v: int(round(v * k / 2)) * 2
+    if fm["cam_show"]:
+        ax, ay, aw, ah = fm["box"]
+        return int(fm["cam_y"] + fm["cam_w"] * ah / aw + 14)
+    return int(fm["game_y"] + 14)
+
+
+def build_filter(layout: str, ass_name: str | None, k: float = 1.0, fmt: dict | None = None,
+                 banner=None, out_label: str = "v") -> str:
+    """Filtro de ffmpeg para pasar de 16:9 a vertical. k=1 -> 1080x1920; k=0.5 -> vista previa 540x960.
+    banner: (ancho como fracción del lienzo, distancia al borde de abajo en px) usando la entrada 1."""
+    fm = clean_fmt(fmt)
+    ev = lambda v: int(round(v * k / 2)) * 2   # número par (lo exige el codificador)
     W, H = ev(1080), ev(1920)
     ax, ay, aw, ah = fm["box"]
     rel = f"iw*{aw:.1f}/1920:ih*{ah:.1f}/1080:iw*{ax:.1f}/1920:ih*{ay:.1f}/1080"
+    # el fondo borroso se hace en pequeño y se amplía: se ve igual y es mucho más rápido
     bgc = f"[bg]scale=-2:240,crop=135:240,boxblur=6:2,eq=brightness=-{fm['bg_dim']:.2f},scale={W}:{H}[b]"
     if layout == "center":
         f = f"[0:v]fps=30,scale=-2:{H},crop={W}:{H}:(iw-{W})/2+{fm['game_pan'] * 1.7778 * k:.1f}:0[v0]"
     elif layout == "blur":
         f = (f"[0:v]fps=30,split=2[bg][g];{bgc};"
              f"[g]scale={W}:-2[gg];[b][gg]overlay=0:(H-h)/2[v0]")
-    else:
+    else:  # avatar: cámara arriba, juego debajo, fondo borroso
         gs, z, pan = ev(fm["game_s"]), fm["game_zoom"], fm["game_pan"]
         side = f"ih/{z:.3f}"
         game = (f"[g]crop={side}:{side}:(iw-{side})/2+iw*{pan:.0f}/1920:(ih-{side})/2,scale={gs}:{gs}[gg]")
@@ -711,49 +909,92 @@ def build_filter(layout: str, ass_name: str | None, k: float = 1.0, fmt: dict | 
         else:
             f = ("[0:v]fps=30,split=2[bg][g];" + bgc + ";" + game + ";"
                  f"[b][gg]overlay=(W-w)/2:{ev(fm['game_y'])}[v0]")
+    last = "v0"
+    if banner:
+        bw, bb = banner
+        f += f";[1:v]scale={ev(W * bw)}:-2[bn];[{last}][bn]overlay=(W-w)/2:H-h-{ev(bb)}[v1]"
+        last = "v1"
     if ass_name:
-        f += f";[v0]ass={ass_name}[v]"
-    else:
-        f += ";[v0]null[v]"
+        f += f";[{last}]ass={ass_name}[v2]"
+        last = "v2"
+    f += f";[{last}]null[{out_label}]"
     return f
 
 
 def render_clip(src, src_offset, start, end, words_abs, layout, burn, style, out,
-                nvenc=False, preview=False, srt_path=None, fmt=None):
+                nvenc=False, preview=False, srt_path=None, fmt=None, tpl=None):
+    """Corta [start, end] en vertical con la plantilla (subtítulos, banner y, al exportar, tarjeta final)."""
     src, out = Path(src), Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    tp = clean_tpl(tpl)
+    dur = end - start
+    banner_path = tpl_asset("banner") if tp["banner"] else None
+    card_path = tpl_asset("final") if (tp["end_card"] and not preview) else None
     dbg(f"render {'(vista previa)' if preview else '(final)'} {out.name}: {start:.1f}→{end:.1f} s del original, "
-        f"formato {layout}, subtítulos {'quemados' if burn else 'aparte'}")
-    rel = [(max(0.0, s - start), e - start, w) for s, e, w in words_abs
-           if s >= start - 0.01 and e <= end + 0.05 and w.strip()]
+        f"formato {layout}, subtítulos {'quemados' if burn else 'aparte'}, banner {'sí' if banner_path else 'no'}, "
+        f"tarjeta final {'sí' if card_path else 'no'}")
+    rel = [
+        (max(0.0, s - start), e - start, w)
+        for s, e, w, *_ in words_abs
+        if s >= start - 0.01 and e <= end + 0.05 and w.strip()
+    ]
     ass = None
     if rel and burn:
         ass = out.with_suffix(".ass")
-        write_ass(rel, ass, layout, style)
+        marks = reaction_marks([w[2] for w in rel], load_reaction_marks()) if tp["color_words"] else None
+        write_ass(rel, ass, layout, style, marks=marks, sub_top=sub_top_for(layout, fmt, tp))
     elif rel and srt_path:
         write_srt(rel, Path(srt_path))
-    fc = build_filter(layout, ass.name if ass else None, 0.5 if preview else 1.0, fmt)
-    if preview:
-        venc = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "31"]
-    elif nvenc:
-        venc = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22"]
-    else:
-        venc = ["-c:v", "libx264", "-preset", "fast", "-crf", "20"]
-    cmd = [_tool("ffmpeg"), "-y", "-loglevel", "error", "-ss", f"{max(start - src_offset, 0):.2f}",
-           "-i", str(src.resolve()), "-t", f"{end - start:.2f}",
-           "-filter_complex", fc, "-map", "[v]", "-map", "0:a:0?",
-           *venc, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-           "-movflags", "+faststart", out.name]
+    fc = build_filter(layout, ass.name if ass else None, 0.5 if preview else 1.0, fmt,
+                      banner=(tp["banner_w"], tp["banner_bottom"]) if banner_path else None,
+                      out_label="vm" if card_path else "v")
+    inputs = ["-ss", f"{max(start - src_offset, 0):.2f}", "-t", f"{dur:.2f}", "-i", str(src.resolve())]
+    nxt = 1
+    if banner_path:
+        inputs += ["-i", str(banner_path)]
+        nxt += 1
+    maps = ["-map", "[v]", "-map", "0:a:0?"]
+    card_graph = ""
+    if card_path:
+        inputs += ["-i", str(card_path)]
+        ci = nxt
+        nxt += 1
+        # tarjeta final: se ajusta a 1080x1920, se iguala su volumen y se pega al final del clip
+        card_graph = (f";[vm]setsar=1,format=yuv420p[vm2];"
+                      f"[{ci}:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+                      f"setsar=1,format=yuv420p[ec];"
+                      f"[ASRC]aresample=48000[a0];[{ci}:a]aresample=48000,loudnorm=I=-18:LRA=11:TP=-1.5[a1];"
+                      f"[vm2][a0][ec][a1]concat=n=2:v=1:a=1[v][a]")
+        maps = ["-map", "[v]", "-map", "[a]"]
+    cpu_v = ["-c:v", "libx264", "-preset", "ultrafast" if preview else "fast", "-crf", "31" if preview else "20"]
+    nv_v = ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22"]
+
+    def cmd_for(venc, silent=False):
+        ins, graph = list(inputs), fc + card_graph
+        if card_graph:
+            if silent:      # el video de origen no tiene audio: se usa silencio
+                ins += ["-f", "lavfi", "-t", f"{dur:.2f}", "-i", "anullsrc=r=48000:cl=stereo"]
+                graph = graph.replace("[ASRC]", f"[{nxt}:a]")
+            else:
+                graph = graph.replace("[ASRC]", "[0:a]")
+        return [_tool("ffmpeg"), "-y", "-loglevel", "error", *ins, "-filter_complex", graph, *maps,
+                *venc, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out.name]
+
+    attempts = [(nv_v, False)] if (nvenc and not preview) else []
+    attempts.append((cpu_v, False))
+    if card_path:
+        attempts.append((cpu_v, True))
+    err = None
     try:
-        try:
-            _run(cmd, cwd=out.parent)
-        except subprocess.CalledProcessError:
-            if not (nvenc and not preview):
-                raise
-            cmd2 = [c for c in cmd]
-            i = cmd2.index("h264_nvenc")
-            cmd2[i - 1: i + 5] = ["-c:v", "libx264", "-preset", "fast", "-crf", "20"]
-            _run(cmd2, cwd=out.parent)
+        for venc, silent in attempts:
+            try:
+                _run(cmd_for(venc, silent), cwd=out.parent)   # cwd = carpeta de salida (para el .ass)
+                err = None
+                break
+            except subprocess.CalledProcessError as e:
+                err = e
+        if err is not None:
+            raise err
     finally:
         if ass is not None:
             ass.unlink(missing_ok=True)
@@ -761,6 +1002,43 @@ def render_clip(src, src_offset, start, end, words_abs, layout, burn, style, out
 
 
 DATA_DIR = Path(os.environ.get("CLIPPER_DATA") or (Path.home() / ".clipper_directos"))
+CORRECTIONS_FILE = DATA_DIR / "correcciones.json"
+
+
+def save_correction(original, corrected):
+    original = str(original).strip()
+    corrected = str(corrected).strip()
+
+    if not original or not corrected:
+        return
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    try:
+        if CORRECTIONS_FILE.exists():
+            with open(CORRECTIONS_FILE, "r", encoding="utf-8") as f:
+                corrections = json.load(f)
+        else:
+            corrections = {}
+
+        key = original.lower()
+        entry = corrections.setdefault(key, {
+            "original": original,
+            "corrected": corrected,
+            "count": 0
+        })
+
+        if entry["corrected"].lower() == corrected.lower():
+            entry["count"] += 1
+        else:
+            entry["corrected"] = corrected
+            entry["count"] = 1
+
+        with open(CORRECTIONS_FILE, "w", encoding="utf-8") as f:
+            json.dump(corrections, f, ensure_ascii=False, indent=2)
+
+    except Exception as e:
+        print(f"No se pudo guardar la corrección: {e}")
 FEATURES = ["pitch_dev", "pitch_var", "loud_dev", "speech", "wps", "n_react"]
 LABEL_COLS = ["fuente", "t", "inicio", "fin", "bueno"] + FEATURES
 MIN_LABELS, MIN_PER_CLASS = 20, 6
@@ -881,7 +1159,7 @@ def wave_bins(audio: np.ndarray, a: float, b: float, n: int = 160):
     return [round(float(v), 3) for v in x]
 
 
-def build_candidates(audio, total, ncand, pre, post, min_gap, lang, model, log=print):
+def build_candidates(audio, total, ncand, pre, post, min_gap, lang, model, log=print, vocabulary=""):
     log("Analizando tu voz (tono, variación, ritmo)...")
     feat, score = analyze(audio)
     log(f"    hablas el {feat['speech_frac'] * 100:.0f}% del tiempo")
@@ -895,6 +1173,7 @@ def build_candidates(audio, total, ncand, pre, post, min_gap, lang, model, log=p
     if learned:
         log(f"Uso lo que aprendí de tus {learned['n']} votos para ordenar los momentos.")
     dbg(f"{len(cands)} momentos candidatos (s): " + ", ".join(f"{t:.0f} (puntaje {s:.1f})" for t, s in cands))
+    dbg(f"{len(reactions)} palabras/frases de reacción cargadas de reacciones.txt")
     rows = []
     for n, (t, base_score) in enumerate(cands, 1):
         start0, end0 = max(0.0, t - pre), min(total, t + post)
@@ -904,13 +1183,26 @@ def build_candidates(audio, total, ncand, pre, post, min_gap, lang, model, log=p
         start, end = start0, end0
         if model:
             log(f"Transcribiendo momento {n}/{len(cands)}...")
-            raw = transcribe(model, audio[int(pad_a * SR): int(pad_b * SR)], lang)
-            words = [(pad_a + s, pad_a + e, w) for s, e, w in raw]
+            raw = transcribe(
+        model,
+    audio[int(pad_a * SR): int(pad_b * SR)],
+    lang,
+    vocabulary
+)
+            
+            words = [
+                (pad_a + s, pad_a + e, w, prob)
+                for s, e, w, prob in raw
+            ]
             start, end = snap_to_pauses(words, start0, end0, pad_a, pad_b)
             inwin = [w for w in words if start0 <= w[0] <= end0]
             wps = len(inwin) / max(end0 - start0, 1.0)
             react = count_reactions(inwin, reactions)
         final = base_score + W_WPS * min(wps, 4.0) + W_REACT * min(len(react), 4)
+        dbg(f"momento {t:.0f}s: voz {base_score:.2f} (tono {wf['pitch_dev']:.2f}, variación {wf['pitch_var']:.2f}, "
+            f"volumen {wf['loud_dev']:.2f}, habla {wf['speech']:.2f}) + palabras/s {wps:.2f} + reacciones {len(react)} "
+            f"{sorted(set(react))} = {final:.2f}; clip {start:.1f}→{end:.1f} (ajuste a pausas: "
+            f"{start - start0:+.1f} / {end - end0:+.1f} s)")
         row = dict(t=float(t), score=float(final), base=float(base_score), start=float(start),
                    end=float(end), pad_start=float(pad_a), pad_end=float(pad_b), words=words,
                    wps=wps, react=react, wave=wave_bins(audio, pad_a, pad_b), **wf)
@@ -918,6 +1210,7 @@ def build_candidates(audio, total, ncand, pre, post, min_gap, lang, model, log=p
             z = learned_logit(row, learned)
             pr = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
             row["p"], row["score_heur"], row["score"] = pr, float(final), z
+            dbg(f"  tu modelo da {pr * 100:.0f}% de que te guste (puntaje de reglas {final:.2f})")
         rows.append(row)
     return rows
 

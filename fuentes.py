@@ -46,7 +46,10 @@ class _Logger:
 def _opts(log, extra=None):
     from clipper import _tool
     o = {"quiet": True, "no_warnings": True, "noprogress": True, "retries": 5,
-         "fragment_retries": 5, "logger": _Logger(log), "noplaylist": True}
+         "fragment_retries": 5, "logger": _Logger(log), "noplaylist": True,
+         # Twitch entrega el video en miles de trocitos; bajar varios a la vez evita que la espera
+         # dependa de la latencia de cada petición en vez de tu velocidad de internet
+         "concurrent_fragment_downloads": 6}
     ff = _tool("ffmpeg")
     if ff != "ffmpeg":
         o["ffmpeg_location"] = ff
