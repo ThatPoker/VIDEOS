@@ -565,9 +565,13 @@ def load_corrections():
 
         return [
             item["corrected"]
-            for item in corrections.values()
+            for item in sorted(
+                corrections.values(),
+                key=lambda x: x.get("count", 0),
+                reverse=True
+            )
             if item.get("count", 0) >= 2
-        ]
+        ][:30]
 
     except Exception as e:
         print(f"No se pudieron cargar las correcciones: {e}")
@@ -584,20 +588,21 @@ def transcribe(model, chunk: np.ndarray, lang: str, vocabulary: str = ""):
         vocabulary = ", ".join(
             part for part in [vocabulary, learned_context] if part
         )
-    initial_prompt = None
 
-    if vocabulary:
-        initial_prompt = (
-            "Vocabulario y nombres propios que pueden aparecer: "
-            + vocabulary
-        )
+    vocabulary = vocabulary[:500]
+    hotwords = vocabulary if vocabulary else None
 
     segments, _ = model.transcribe(
         chunk,
         language=lang,
         word_timestamps=True,
         vad_filter=True,
-        initial_prompt=initial_prompt
+        hotwords=hotwords,
+        condition_on_previous_text=False,
+        no_speech_threshold=0.6,
+        log_prob_threshold=-1.0,
+        compression_ratio_threshold=2.0,
+        hallucination_silence_threshold=2.0,
     )
 
     words = []
@@ -916,7 +921,7 @@ def build_filter(layout: str, ass_name: str | None, k: float = 1.0, fmt: dict | 
         f += (
             f";[1:v]scale={int(round(W * bw / 2)) * 2}:-2,"
             f"format=rgba,"
-            f"rotate='0.010472*sin(2*PI*t/8)':c=none:bilinear=0:"
+            f"rotate='0.010472*sin(2*PI*t/8)':c=none:bilinear=1:"
             f"ow=rotw(0.010472):oh=roth(0.010472)[bn];"
             f"[{last}][bn]overlay="
             f"x=(W-w)/2:"
