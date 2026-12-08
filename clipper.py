@@ -68,7 +68,7 @@ def _run(cmd, cwd=None):
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError as e:
         dbg(f"  ✗ falló (código {e.returncode}) tras {time.time() - t0:.1f} s: "
-            + (e.stderr or b"").decode("utf-8", "ignore").strip()[-500:])
+            + (e.stderr or b"").decode("utf-8", "ignore").strip()[-4000:])
         raise
     dbg(f"  ✓ terminó en {time.time() - t0:.1f} s")
 
@@ -910,14 +910,25 @@ def build_filter(layout: str, ass_name: str | None, k: float = 1.0, fmt: dict | 
             f = ("[0:v]fps=30,split=2[bg][g];" + bgc + ";" + game + ";"
                  f"[b][gg]overlay=(W-w)/2:{ev(fm['game_y'])}[v0]")
     last = "v0"
+    print("FPS DE ANIMACION: 30")
     if banner:
         bw, bb = banner
-        f += f";[1:v]scale={ev(W * bw)}:-2[bn];[{last}][bn]overlay=(W-w)/2:H-h-{ev(bb)}[v1]"
+        f += (
+            f";[1:v]scale={int(round(W * bw / 2)) * 2}:-2,"
+            f"format=rgba,"
+            f"rotate='0.010472*sin(2*PI*t/8)':c=none:bilinear=0:"
+            f"ow=rotw(0.010472):oh=roth(0.010472)[bn];"
+            f"[{last}][bn]overlay="
+            f"x=(W-w)/2:"
+            f"y=H-h-{ev(bb)}:"
+            f"eval=frame[v1]"
+        )
         last = "v1"
     if ass_name:
         f += f";[{last}]ass={ass_name}[v2]"
         last = "v2"
     f += f";[{last}]null[{out_label}]"
+    print("FILTRO BANNER:", f)
     return f
 
 
@@ -951,7 +962,7 @@ def render_clip(src, src_offset, start, end, words_abs, layout, burn, style, out
     inputs = ["-ss", f"{max(start - src_offset, 0):.2f}", "-t", f"{dur:.2f}", "-i", str(src.resolve())]
     nxt = 1
     if banner_path:
-        inputs += ["-i", str(banner_path)]
+        inputs += ["-loop", "1", "-framerate", "30", "-t", f"{dur:.2f}", "-i", str(banner_path)]
         nxt += 1
     maps = ["-map", "[v]", "-map", "0:a:0?"]
     card_graph = ""
@@ -960,7 +971,8 @@ def render_clip(src, src_offset, start, end, words_abs, layout, burn, style, out
         ci = nxt
         nxt += 1
         # tarjeta final: se ajusta a 1080x1920, se iguala su volumen y se pega al final del clip
-        card_graph = (f";[vm]setsar=1,format=yuv420p[vm2];"
+        card_graph = (f";[vm]fade=t=out:st={max(0.0, dur - 0.7):.3f}:d=0.7:color=black,"
+              f"setsar=1,format=yuv420p[vm2];"
                       f"[{ci}:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
                       f"setsar=1,format=yuv420p[ec];"
                       f"[ASRC]aresample=48000[a0];[{ci}:a]aresample=48000,loudnorm=I=-18:LRA=11:TP=-1.5[a1];"
@@ -978,7 +990,7 @@ def render_clip(src, src_offset, start, end, words_abs, layout, burn, style, out
             else:
                 graph = graph.replace("[ASRC]", "[0:a]")
         return [_tool("ffmpeg"), "-y", "-loglevel", "error", *ins, "-filter_complex", graph, *maps,
-                *venc, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out.name]
+                 *venc, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", f"{dur:.2f}" if not card_graph else f"{dur + 7.8:.2f}", out.name]
 
     attempts = [(nv_v, False)] if (nvenc and not preview) else []
     attempts.append((cpu_v, False))

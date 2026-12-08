@@ -30,7 +30,7 @@ DETAIL: list = []
 T0 = [time.time()]
 LAST = [time.time()]
 HEARTBEAT_S = 15
-
+TK_ROOT = None
 
 def detail(level: str, msg: str, beat: bool = False):
     with LOCK:
@@ -328,20 +328,43 @@ def export(ids, nvenc):
 
 
 def browse_file(kind: str = "video"):
-    import tkinter as tk
+    global TK_ROOT
+
     from tkinter import filedialog
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    try:
-        if kind == "image":
-            return filedialog.askopenfilename(title="Elige la imagen del banner (PNG con fondo transparente)",
-                                              filetypes=[("Imagen", "*.png *.webp"), ("Todos", "*.*")])
-        return filedialog.askopenfilename(
-            title="Elige el video" if kind == "card" else "Elige la grabación del directo",
-            filetypes=[("Video", "*.mkv *.mp4 *.mov *.flv *.ts *.m4a"), ("Todos", "*.*")])
-    finally:
-        root.destroy()
+
+    if TK_ROOT is None:
+        return ""
+
+    result = {"path": ""}
+    finished = threading.Event()
+
+    def open_dialog():
+        try:
+            if kind == "image":
+                result["path"] = filedialog.askopenfilename(
+                    parent=TK_ROOT,
+                    title="Elige la imagen del banner (PNG con fondo transparente)",
+                    filetypes=[
+                        ("Imagen", "*.png *.webp"),
+                        ("Todos", "*.*")
+                    ]
+                )
+            else:
+                result["path"] = filedialog.askopenfilename(
+                    parent=TK_ROOT,
+                    title="Elige el video" if kind == "card" else "Elige la grabación del directo",
+                    filetypes=[
+                        ("Video", "*.mkv *.mp4 *.mov *.flv *.ts *.m4a"),
+                        ("Todos", "*.*")
+                    ]
+                )
+        finally:
+            finished.set()
+
+    TK_ROOT.after(0, open_dialog)
+    finished.wait()
+
+    return result["path"]
 
 
 def open_folder(path):
@@ -666,29 +689,70 @@ class QuietServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+
 def main():
+    global TK_ROOT
+
+    import tkinter as tk
+
     clipper.DEBUG = lambda m: detail("debug", m)
     clipper.STEP = log
+
+    # Tkinter permanece en el hilo principal.
+    TK_ROOT = tk.Tk()
+    TK_ROOT.withdraw()
+    TK_ROOT.attributes("-topmost", True)
+
     threading.Thread(target=heartbeat, daemon=True).start()
-    port = int(os.environ.get("CLIPPER_PORT", "8765"))
     threading.Thread(target=render_worker, daemon=True).start()
+
+    port = int(os.environ.get("CLIPPER_PORT", "8765"))
     srv = None
-    for p in range(port, port + 20):
-        try:
-            srv = QuietServer(("127.0.0.1", p), Handler)
-            break
-        except OSError:
-            continue
-    if srv is None:
-        sys.exit("No pude abrir un puerto local.")
-    url = f"http://127.0.0.1:{srv.server_address[1]}"
-    print("Abriendo", url, "(deja esta ventana abierta; ciérrala para salir)")
-    if not os.environ.get("CLIPPER_NO_BROWSER"):
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    server_thread = None
+
     try:
-        srv.serve_forever()
+        for p in range(port, port + 20):
+            try:
+                srv = QuietServer(("127.0.0.1", p), Handler)
+                break
+            except OSError:
+                continue
+
+        if srv is None:
+            sys.exit("No pude abrir un puerto local.")
+
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+
+        print("Abriendo", url, "(deja esta ventana abierta; ciérrala para salir)")
+
+        # El servidor web funciona en segundo plano.
+        server_thread = threading.Thread(
+            target=srv.serve_forever,
+            daemon=True
+        )
+        server_thread.start()
+
+        if not os.environ.get("CLIPPER_NO_BROWSER"):
+            TK_ROOT.after(800, lambda: webbrowser.open(url))
+
+        # El hilo principal atiende los eventos de Tkinter.
+        TK_ROOT.mainloop()
+
     except KeyboardInterrupt:
         pass
+
+    finally:
+        if srv:
+            if server_thread and server_thread.is_alive():
+                srv.shutdown()
+                server_thread.join(timeout=2)
+
+            srv.server_close()
+
+        if TK_ROOT:
+            TK_ROOT.destroy()
+            TK_ROOT = None
+
 
 
 if __name__ == "__main__":
